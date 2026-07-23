@@ -1,0 +1,27 @@
+# Planner + controller parameters — hardware (Jetson) profile.
+# Differences vs SITL: no auto-arm, tighter speed via shorter lookahead,
+# heavier cloud decimation for the Jetson, OAK-D Pro effective range.
+opx_planner:
+  ros__parameters:
+    voxel_size: 0.20
+    map_half_xy: 12.0
+    map_half_z: 5.0
+    robot_radius: 0.7        # extra margin on real hardware
+    min_range: 0.4
+    max_range: 7.0           # OAK-D Pro stereo gets noisy beyond this
+    persistence: 6.0
+    min_hits: 3              # real stereo is noisier than sim
+    point_stride: 6
+    replan_rate: 2.0
+    min_flight_alt: 1.0
+    max_flight_alt: 10.0
+
+opx_mission:
+  ros__parameters:
+    auto_arm: false          # pilot arms + selects OFFBOARD on the RC
+    takeoff_altitude: 3.0
+    acceptance_radius: 1.5
+    acceptance_alt: 1.0
+    lookahead: 1.2
+    path_timeout: 1.5
+    land_at_end: true

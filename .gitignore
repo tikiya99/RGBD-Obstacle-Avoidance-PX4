@@ -1,0 +1,13 @@
+# cloned upstreams (pinned versions documented in WALKTHROUGH.md)
+/PX4-Autopilot/
+/ros2_ws/src/px4_msgs/
+
+# colcon
+/ros2_ws/build/
+/ros2_ws/install/
+/ros2_ws/log/
+
+__pycache__/
+*.pyc
+/.cache/
+*.ulg

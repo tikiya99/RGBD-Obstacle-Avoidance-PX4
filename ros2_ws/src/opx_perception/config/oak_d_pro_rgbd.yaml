@@ -1,0 +1,15 @@
+# OAK-D Pro stereo-depth pipeline for depthai_ros_driver_v3.
+# Imported from ~/ros2_ws/src/oak_obstacle_avoidance (proven on this camera).
+/oakd:
+  ros__parameters:
+    pipeline_gen:
+      i_nn_type: none
+      i_enable_rgbd: true
+      i_pipeline_type: rgbd
+    stereo:
+      i_depth_preset: DEFAULT
+      # Broaden the disparity search range and keep close-range points less
+      # aggressively rejected by the stereo matcher.
+      i_extended_disparity: true
+      i_subpixel: false
+      i_confidence_threshold: 200

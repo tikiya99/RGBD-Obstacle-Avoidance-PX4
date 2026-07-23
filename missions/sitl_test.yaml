@@ -1,0 +1,12 @@
+# SITL test mission — opx_obstacles world.
+# Home (world origin / spawn): 47.397971057728974, 8.546163739800146
+# Leg 1: 50 m north straight through the obstacle course (pillars, wall, building)
+# Leg 2: 15 m east past pillar_4
+# Leg 3: back to home, then land.
+takeoff_altitude: 4.0
+acceptance_radius: 1.2
+land_at_end: true
+waypoints:
+  - {lat: 47.3984207, lon: 8.5461637, alt: 4.0}   # 50 m N of home
+  - {lat: 47.3984207, lon: 8.5463630, alt: 4.0}   # +15 m E
+  - {lat: 47.3979711, lon: 8.5461637, alt: 4.0}   # home

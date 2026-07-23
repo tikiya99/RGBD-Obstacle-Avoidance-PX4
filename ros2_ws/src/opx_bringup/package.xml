@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>opx_bringup</name>
+  <version>0.1.0</version>
+  <description>Top-level launch files, worlds and configs for OAK_Obstacle_PX</description>
+  <maintainer email="thasinduwickrama12@gmail.com">Thasindu Wickrama</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>opx_control</exec_depend>
+  <exec_depend>opx_planner</exec_depend>
+  <exec_depend>opx_perception</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

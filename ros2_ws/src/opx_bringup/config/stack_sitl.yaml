@@ -1,0 +1,25 @@
+# Planner + controller parameters — SITL profile.
+opx_planner:
+  ros__parameters:
+    voxel_size: 0.20
+    map_half_xy: 12.0
+    map_half_z: 5.0
+    robot_radius: 0.85       # generous: corner-cutting + tracking error eat real margin
+    min_range: 0.35
+    max_range: 10.0
+    persistence: 6.0
+    min_hits: 3
+    point_stride: 2        # source already strides 4 on a 320x240 cloud
+    replan_rate: 3.0
+    min_flight_alt: 0.8
+    max_flight_alt: 12.0
+
+opx_mission:
+  ros__parameters:
+    auto_arm: true           # SITL only — hardware profile keeps this false
+    takeoff_altitude: 4.0
+    acceptance_radius: 1.2
+    acceptance_alt: 1.0
+    lookahead: 1.6
+    path_timeout: 1.5
+    land_at_end: true

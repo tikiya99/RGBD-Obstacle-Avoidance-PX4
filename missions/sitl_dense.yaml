@@ -1,0 +1,11 @@
+# Dense-world mission — opx_dense world (run: ./scripts/run_sitl.sh opx_dense)
+# Leg 1: 50 m north — pillar field, then the DOORWAY wall (must descend and
+#        thread the 3.5x3.5 m opening; no way around), then the hall corridor,
+#        then the exit pillars.
+# Leg 2: straight back home — through the hall + doorway again southbound.
+takeoff_altitude: 4.0
+acceptance_radius: 1.2
+land_at_end: true
+waypoints:
+  - {lat: 47.3984207, lon: 8.5461637, alt: 4.0}   # 50 m N of home
+  - {lat: 47.3979711, lon: 8.5461637, alt: 4.0}   # home
