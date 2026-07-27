@@ -150,15 +150,28 @@ Notes:
 
 ## 6. Run — hardware (Jetson)
 
-*(to be finalized during the hardware phase)*
-
 ```bash
 ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
 ```
 
-- MicroXRCEAgent on the Pixhawk TELEM port (`serial --dev /dev/ttyTHS1 -b 921600`,
-  PX4 params `UXRCE_DDS_CFG = TELEM2`, matching baud)
-- OAK-D Pro via `depthai_ros_driver` producing `/opx/cloud`
+- **uXRCE-DDS transport is the internal Ethernet switch, not TELEM2 serial**
+  (see 2026-07-27 log entry — the serial route was a dead end on this specific
+  Holybro Jetson Baseboard; PX4 docs for *this* baseboard recommend Ethernet).
+  `MicroXRCEAgent` runs as a systemd service (`microxrce-agent.service`,
+  `udp4 -p 8888`), enabled at boot.
+- Jetson `enP8p1s0` (internal switch NIC): static `192.168.0.1/24`, persisted
+  via NetworkManager. `dnsmasq` (DHCP-only, `port=0`, scoped to `enP8p1s0`
+  only) hands the FMU a lease in `192.168.0.10–50` — the FMU's Ethernet is a
+  DHCP *client*, not static, despite docs suggesting a fixed default.
+- PX4 params: `MAV_1_CONFIG=0` (freed TELEM2, harmless leftover from the
+  serial attempt), `MAV_2_CONFIG=0` (freed Ethernet from MAVLink),
+  `UXRCE_DDS_CFG=1000` (Ethernet), `UXRCE_DDS_PRT=8888`,
+  `UXRCE_DDS_AG_IP=-1062731775` (signed int32 encoding of `192.168.0.1` —
+  note the param is a **signed** int32, so any agent IP starting `128–255`
+  needs `value - 2^32`, not the raw unsigned encoding PX4's own docs example
+  uses for a `10.x.x.x` address).
+- OAK-D Pro via `depthai_ros_driver_v3` (apt: `ros-humble-depthai-ros-driver-v3`,
+  matches WALKTHROUGH's depthai 3.7.1) producing `/opx/cloud`.
 - Same planner/control stack as SITL — that is the point of the split.
 
 ## 7. Safety / failsafes
@@ -303,6 +316,61 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
   0.50–4.38 m, moving box cleared by 4.29 m; the map's box voxels tracked the
   actor at ~1 m/s with a stable voxel count (clearing carves the trail — no
   smear). See section 8.
+- **2026-07-27 — hardware-phase environment setup + PX4↔Jetson link war
+  story** (this box: Jetson Orin Nano on the actual Holybro Jetson Baseboard,
+  FMU wired via the board's internal TELEM2/UART1 + Ethernet switch, fresh
+  JetPack image). Installed ROS 2 Humble, colcon/rosdep, `depthai-ros-driver-v3`
+  + udev rules for the OAK-D Pro, `dialout` group, and built
+  `Micro-XRCE-DDS-Agent` v2.4.3 from source (no arm64 apt package). Built
+  `px4_msgs` (~12 min) + all four `opx_*` packages clean.
+  Chain of causes finding the real PX4↔Jetson transport, in order:
+  1. **Device tree is the stock NVIDIA devkit carrier's, not Holybro's** — this
+     module was flashed while sitting on the reference carrier, then moved
+     onto the Holybro baseboard. Turned out to be a red herring: Holybro's
+     docs confirm TELEM2 is hard-wired internally to Jetson `UART1`
+     (`/dev/ttyTHS1`), same as the reference carrier's header UART — no
+     custom device tree needed. Zero bytes on `ttyTHS1`/`ttyTHS2` at any baud
+     was NOT a pinmux problem.
+  2. **`MAV_1_CONFIG` was still bound to TELEM2**, fighting the uXRCE-DDS
+     client for the same physical port — `uxrce_dds_client status` reported
+     `running` the whole time regardless, which is misleading: that only
+     means the module started, not that it's getting bytes onto the wire.
+     Fixed with `param set MAV_1_CONFIG 0`, but this alone did not fix the
+     link (see next points) — turned out this baseboard doesn't use TELEM2
+     for the companion link at all.
+  3. **PX4 docs for *this specific* baseboard** (not the generic uXRCE-DDS
+     serial guide) reveal the intended companion link is the **internal
+     Ethernet switch**, with `UXRCE_DDS_CFG=1000` meaning *Ethernet*, not
+     "USB" as the raw number suggests out of context. `MAV_2_CONFIG` needed
+     the same treatment as TELEM2 (`param set MAV_2_CONFIG 0`) to free the
+     Ethernet port from its default MAVLink instance.
+  4. **`UXRCE_DDS_AG_IP` is a signed int32.** PX4's own docs example
+     (`10.41.10.1` → `170461697`) happens to fit in signed range, which hides
+     that this is signed, not unsigned. Any agent IP with first octet ≥ 128
+     (e.g. `192.168.0.1` → unsigned `3232235521`) overflows a signed int32 and
+     QGC silently rejects/reverts it. Fix: subtract 2^32
+     (`192.168.0.1` → `-1062731775`).
+  5. **The FMU's Ethernet is a DHCP client, not statically configured** —
+     despite docs implying a fixed default (`10.41.10.2`), `ifconfig` in the
+     MAVLink shell showed the real default was a stale `192.168.0.3` lease
+     from before, and `0.0.0.0` after a clean reboot with no DHCP server
+     present. Fixed by running `dnsmasq` on the Jetson scoped to the internal
+     NIC only (`interface=enP8p1s0`, `bind-interfaces`, `port=0` to disable
+     DNS and avoid conflicting with `systemd-resolved`, `dhcp-range=
+     192.168.0.10,192.168.0.50`) — the FMU (hostname `nuttx`) now leases
+     reliably on every boot.
+  6. **`MicroXRCEAgent` logging is block-buffered when piped/redirected** —
+     `timeout N MicroXRCEAgent ... 2>&1` killed via SIGTERM silently drops
+     buffered log lines, making a working link look completely silent even
+     at `-v 6`. Use `stdbuf -oL -eL` (or just don't pipe through `timeout`)
+     when debugging its output live.
+  7. Verified end-to-end: session established, 65 `/fmu/*` topics visible via
+     `ros2 topic list`, ~100 Hz on `/fmu/out/sensor_combined` (`ros2 topic hz`
+     lies here too — its default reliable QoS doesn't match PX4's
+     best-effort publishers; use a small rclpy script with explicit
+     `BEST_EFFORT`/`VOLATILE` QoS instead, same gotcha as the SITL notes
+     above). `MicroXRCEAgent udp4 -p 8888` now runs as a systemd service
+     (`microxrce-agent.service`, `Restart=always`), enabled at boot.
 
 ## 8. Dynamic obstacle avoidance
 
