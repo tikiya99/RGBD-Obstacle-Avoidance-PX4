@@ -75,11 +75,17 @@ public:
 
     // PX4 publishes best-effort; match it on subscriptions.
     auto be = rclcpp::QoS(5).best_effort().durability_volatile();
+    // PX4 message-versioning appends "_v1" to the live topic name once a
+    // message's wire format is versioned (confirmed on real hardware running
+    // PX4 v1.17.0: the plain names exist in the graph but have zero live
+    // publishers, only the _v1 variants carry data). Re-check with
+    // `ros2 topic info /fmu/out/<name> --verbose` if this stops working
+    // against a different firmware version.
     lpos_sub_ = create_subscription<VehicleLocalPosition>(
-      "/fmu/out/vehicle_local_position", be,
+      "/fmu/out/vehicle_local_position_v1", be,
       [this](VehicleLocalPosition::SharedPtr m) { lpos_ = *m; have_lpos_ = true; });
     status_sub_ = create_subscription<VehicleStatus>(
-      "/fmu/out/vehicle_status", be,
+      "/fmu/out/vehicle_status_v1", be,
       [this](VehicleStatus::SharedPtr m) { status_ = *m; have_status_ = true; });
     att_sub_ = create_subscription<VehicleAttitude>(
       "/fmu/out/vehicle_attitude", be,

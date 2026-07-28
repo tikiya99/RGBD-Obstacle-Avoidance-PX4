@@ -1,19 +1,24 @@
 """Hardware stack for the Jetson on the X500.
 
-Starts: MicroXRCEAgent (serial to Pixhawk) -> OAK-D Pro pipeline -> planner ->
-        mission controller. No RViz on the drone; visualize from a ground station
-        over the network (`ROS_DOMAIN_ID` must match).
+Starts: OAK-D Pro pipeline -> planner -> mission controller. MicroXRCEAgent is
+        NOT started here -- it runs as a persistent systemd service
+        (microxrce-agent.service, udp4 -p 8888) over the baseboard's internal
+        Ethernet switch (see WALKTHROUGH.md section 6 / 2026-07-27 log entry).
+        No RViz on the drone; visualize from a ground station over the network
+        (`ROS_DOMAIN_ID` must match).
 
   ros2 launch opx_bringup hardware.launch.py mission:=/abs/path/mission.yaml
 
-PX4 side (set once via QGC): UXRCE_DDS_CFG=TELEM2, SER_TEL2_BAUD=921600,
-COM_OBL_RC_ACT=Hold. Pilot arms and switches to OFFBOARD manually (auto_arm=false).
+PX4 side (set once via QGC): UXRCE_DDS_CFG=1000 (Ethernet), UXRCE_DDS_PRT=8888,
+UXRCE_DDS_AG_IP=-1062731775 (signed int32 for the Jetson's 192.168.0.1),
+MAV_2_CONFIG=0, COM_OBL_RC_ACT=Hold. Pilot arms and switches to OFFBOARD
+manually (auto_arm=false).
 """
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -25,17 +30,9 @@ def generate_launch_description():
     params = os.path.join(bringup, 'config', 'stack_hardware.yaml')
 
     mission = LaunchConfiguration('mission')
-    fcu_dev = LaunchConfiguration('fcu_dev')
-    fcu_baud = LaunchConfiguration('fcu_baud')
 
     return LaunchDescription([
         DeclareLaunchArgument('mission'),
-        DeclareLaunchArgument('fcu_dev', default_value='/dev/ttyTHS1'),
-        DeclareLaunchArgument('fcu_baud', default_value='921600'),
-
-        ExecuteProcess(
-            cmd=['MicroXRCEAgent', 'serial', '--dev', fcu_dev, '-b', fcu_baud],
-            output='screen'),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(

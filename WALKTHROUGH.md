@@ -401,8 +401,53 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
      orphaned `component_container`/`cloud_relay`/`static_transform_publisher`
      processes behind if you kill only the `ros2 launch` wrapper — multiple
      leftover instances then fight over the same camera device and produce
-     misleading instability. `pkill -9 -f component_container` (and the other
-     node names) before every retest.
+     misleading instability. `pkill -f` patterns were unreliable in this
+     session for unclear reasons; killing by explicit PID from `ps aux` was
+     the only fully reliable method found. Always verify the process list is
+     actually empty before the next retest, don't trust the kill command's
+     exit code alone.
+- **2026-07-28 — full `hardware.launch.py` stack test (still no motors
+  connected — safe dry run) found the real FMU firmware is PX4 v1.17.0, not
+  v1.15.4 as WALKTHROUGH assumed** (checked via QGC Vehicle Setup → Firmware).
+  This produced two more bugs, both about message versioning:
+  1. **`px4_msgs` was on `release/1.15`.** `VehicleStatus`'s wire layout
+     changed between 1.15 and 1.17, so FastDDS rejected every sample:
+     `Change payload size of '104' bytes is larger than the history payload
+     size of '99' bytes and cannot be resized` — a silent, per-message drop
+     with no crash, easy to miss. Fixed: `git checkout release/1.17` in
+     `ros2_ws/src/px4_msgs` (branch exists upstream, matches the firmware
+     `X.Y.0` exactly), full rebuild of `px4_msgs` + everything depending on
+     it (`opx_control`, `opx_planner`).
+  2. **PX4's message-versioning suffixes some *topic names* with `_v1` once
+     the wire format is versioned — independent of the px4_msgs fix above.**
+     Confirmed via `ros2 topic info /fmu/out/<name> --verbose`: on this
+     firmware, plain `/fmu/out/vehicle_status` and
+     `/fmu/out/vehicle_local_position` both show **0 live publishers** —
+     they exist as names in the graph but nothing writes to them — while
+     `vehicle_status_v1` / `vehicle_local_position_v1` show 1. `vehicle_
+     attitude` and `vehicle_odometry` did *not* need the suffix (still
+     published unversioned). There's no way to know which topics need it
+     without checking the live graph on the actual firmware — don't assume
+     from PX4-Autopilot's `dds_topics.yaml` on GitHub, it doesn't reflect the
+     runtime version-suffixing behavior. Fixed in `mission_node.cpp`
+     (subscriptions to `vehicle_local_position_v1`/`vehicle_status_v1`).
+     `vehicle_angular_velocity` has **no live publisher under either name**
+     on this firmware (disabled in the default `dds_topics.yaml` — a
+     firmware/build-time config, not fixable from the Jetson side); left
+     as-is since it only feeds `/opx/odom`'s angular-velocity twist fields,
+     which default harmlessly to zero.
+  3. A stale long-running `MicroXRCEAgent` session can hold onto pre-fix
+     type/topic state after a client-side (px4_msgs) rebuild. After changing
+     px4_msgs, restart both `microxrce-agent.service` *and* reboot the FMU
+     together for a truly clean re-handshake — restarting just one left
+     `vehicle_status` still showing 0 publishers.
+  4. Verified end-to-end with the corrected topics: `/opx/odom` at a solid
+     50 Hz, `/opx/cloud` still 13-20 Hz, planner and mission_node both up
+     with zero errors. `hardware.launch.py` itself was also stale — it
+     started its own `MicroXRCEAgent serial --dev /dev/ttyTHS1` (the
+     TELEM2 approach that turned out not to apply to this baseboard) instead
+     of relying on the systemd service; removed that `ExecuteProcess` and
+     updated the docstring to match the real Ethernet setup.
 
 ## 8. Dynamic obstacle avoidance
 
