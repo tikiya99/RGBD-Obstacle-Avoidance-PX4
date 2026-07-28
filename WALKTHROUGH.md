@@ -371,6 +371,38 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
      `BEST_EFFORT`/`VOLATILE` QoS instead, same gotcha as the SITL notes
      above). `MicroXRCEAgent udp4 -p 8888` now runs as a systemd service
      (`microxrce-agent.service`, `Restart=always`), enabled at boot.
+- **2026-07-28 — first real OAK-D Pro bring-up on the Jetson, two bugs found**:
+  1. **USB hub brownout, not a cable/depthai bug.** First connection attempts
+     threw repeated `X_LINK_ERROR` / "Couldn't read data from stream" every
+     ~6-7s regardless of which USB3 port the camera used. Kernel dmesg showed
+     why: at each failure the **entire onboard USB hub reset**, taking the
+     keyboard and mouse down at the same timestamp as the camera — the OAK-D
+     Pro's IR dot projector + stereo pipeline draws more current than the
+     hub's power budget under sustained load. Raising `usbfs_memory_mb`
+     (16→1024, via a udev rule matching `idVendor==03e7` since usbcore is
+     built-in on this kernel) did *not* fix it — a red herring that looked
+     plausible from the depthai-on-embedded troubleshooting literature but
+     didn't match this failure signature. Real fix: powered Y-cable injecting
+     external 5V directly to the camera instead of drawing through the
+     Jetson's hub port. Zero errors after, sustained.
+  2. **`cloud_relay` QoS bug, hardware-only** (`opx_perception/cloud_relay.cpp`):
+     hardcoded `RELIABLE` on both the `/opx/cloud` publisher *and* the `input`
+     subscriber. Fine in SITL because `gz_cloud_source` happens to publish
+     reliable, but `depth_image_proc::PointCloudXyzNode` (the real OAK-D Pro
+     pipeline) publishes `BEST_EFFORT` — an incompatible match in DDS, so
+     `cloud_relay` silently received nothing on hardware (`ros2 topic info
+     --verbose` on `/oakd/points` showed the mismatch directly). This was
+     never hit before because nobody had run the hardware camera pipeline
+     until now. Fix: subscriber now uses `SensorDataQoS()` to match upstream;
+     publisher stays `RELIABLE` as originally designed for `/opx/cloud`'s
+     large-message robustness. Verified: `/opx/cloud` at 13-20 Hz, zero
+     `X_LINK_ERROR` over a sustained 35s+ run.
+  3. Debugging note: composable-node launches (`oakd_pro.launch.py`) leave
+     orphaned `component_container`/`cloud_relay`/`static_transform_publisher`
+     processes behind if you kill only the `ros2 launch` wrapper — multiple
+     leftover instances then fight over the same camera device and produce
+     misleading instability. `pkill -9 -f component_container` (and the other
+     node names) before every retest.
 
 ## 8. Dynamic obstacle avoidance
 

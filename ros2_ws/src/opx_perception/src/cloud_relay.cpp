@@ -20,13 +20,21 @@ public:
     frame_id_ = declare_parameter("frame_id", "camera_optical");
     stride_   = declare_parameter("stride", 1);   // planner has its own stride too
 
-    // RELIABLE on purpose: multi-MB clouds fragment into ~75 UDP datagrams and
-    // best-effort loses all of them on default kernel buffers (rmem_max 208K).
-    // Reliable retransmits recover the drops with no sysctl tuning needed.
-    auto qos = rclcpp::QoS(2).reliable();
-    pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("/opx/cloud", qos);
+    // RELIABLE on purpose for the output: multi-MB clouds fragment into ~75 UDP
+    // datagrams and best-effort loses all of them on default kernel buffers
+    // (rmem_max 208K). Reliable retransmits recover the drops with no sysctl
+    // tuning needed.
+    auto pub_qos = rclcpp::QoS(2).reliable();
+    pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("/opx/cloud", pub_qos);
+
+    // Input QoS must match whatever upstream actually publishes, not the
+    // output's. SITL's gz_cloud_source happens to publish reliable, but
+    // depth_image_proc's PointCloudXyzNode (real OAK-D Pro pipeline) publishes
+    // best-effort — a reliable subscriber there is simply incompatible in DDS
+    // and silently receives nothing.
+    auto sub_qos = rclcpp::SensorDataQoS();
     sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-      "input", qos,
+      "input", sub_qos,
       std::bind(&CloudRelay::onCloud, this, std::placeholders::_1));
 
     RCLCPP_INFO(get_logger(), "cloud_relay: input -> /opx/cloud, frame_id='%s', stride=%d",
