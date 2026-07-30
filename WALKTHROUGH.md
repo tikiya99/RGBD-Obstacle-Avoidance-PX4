@@ -504,6 +504,28 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
      `Peers/Peer Address="localhost"` for reliable same-host discovery).
      `ROS_DOMAIN_ID=30` is NOT set — that still needs `UXRCE_DDS_DOM_ID=30`
      on the FMU first, deferred until ready to do both sides together.
+  5. **Follow-up, same day: Cyclone DDS reverted entirely — real bug, not
+     cosmetic this time.** Launching `oakd_pro.launch.py` (the composable-node
+     container hosting the `depthai_ros_driver`, `point_cloud_xyz`, and
+     `oakd_state_publisher` together) under Cyclone DDS produced a repeating
+     internal error across every node in the process —
+     `invalid data size` / `string data is not null-terminated, at
+     ./src/serdata.cpp:384` — and the depthai driver never even reached its
+     "Starting driver" log line, let alone connected to the camera. Isolated
+     by running the *identical* launch command with only
+     `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` prefixed: connected and "Driver
+     ready" within 2 seconds, zero errors. Simple pub/sub (a bare `rclpy`
+     subscription, `mission_node`/`planner_node`) worked fine under Cyclone
+     DDS in the earlier finding above — this is specific to the
+     composable-node-container + depthai-driver combination, likely a
+     string-serialization edge case in whatever parameters/diagnostics that
+     driver publishes. Given this actually blocks the camera (not just CLI
+     introspection), reverted `.bashrc` to the proven baseline: default RMW
+     (Fast-DDS), `ROS_DOMAIN_ID=0` only. `~/.ros/cyclonedds.xml` left in
+     place, unused, for whenever this is revisited — if so, budget time to
+     root-cause the serdata bug before relying on it for the camera pipeline
+     again, and don't assume the earlier "just a CLI gotcha" finding
+     generalizes to every node.
 
 ## 8. Dynamic obstacle avoidance
 
