@@ -151,6 +151,9 @@ Notes:
 ## 6. Run — hardware (Jetson)
 
 ```bash
+source /opt/ros/humble/setup.bash
+source /home/scouts-jetson-002/RGBD-Obstacle-Avoidance-PX4/ros2_ws/install/setup.bash
+
 ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
 ```
 
@@ -448,6 +451,59 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
      TELEM2 approach that turned out not to apply to this baseboard) instead
      of relying on the systemd service; removed that `ExecuteProcess` and
      updated the docstring to match the real Ethernet setup.
+- **2026-07-30 — Cyclone DDS evaluated as an alternative RMW** (motivation:
+  ground-station visibility over the Jetson's WiFi, `wlP1p1s0`, on
+  `ROS_DOMAIN_ID=30`, separate from the internal PX4 Ethernet subnet).
+  Two real findings, one false alarm:
+  1. **`MicroXRCEAgent`'s domain is NOT controlled by its
+     `XRCE_DOMAIN_ID_OVERRIDE` env var in practice** — that override only
+     applies when the *client* requests the special
+     `UXR_CLIENT_DOMAIN_ID_TO_OVERRIDE_WITH_ENV` sentinel, and PX4 doesn't;
+     it always requests an explicit domain id. Confirmed by testing
+     `RMW_IMPLEMENTATION=rmw_fastrtps_cpp` (the proven-working vendor)
+     with only `ROS_DOMAIN_ID=30` changed — `/fmu/*` topics vanished even
+     though nothing about the DDS vendor changed, isolating the cause to
+     the domain mismatch alone. **The actual, PX4-side fix is the
+     `UXRCE_DDS_DOM_ID` parameter** — set that (matching `ROS_DOMAIN_ID`)
+     and reboot, since PX4's own client is what decides its domain, not
+     anything on the agent/Jetson side. Not yet applied on this vehicle
+     (deferred); until it is, keep `ROS_DOMAIN_ID=0` for anything that
+     needs to see the PX4 bridge.
+  2. **False alarm, corrected same session: Cyclone DDS *does*
+     interoperate with the agent's embedded Fast-DDS.** First read of
+     `ros2 topic list` showing zero `/fmu/*` topics under Cyclone DDS (even
+     on matching domain 0) looked like a cross-vendor incompatibility.
+     Cyclone's own trace log (`Tracing/Verbosity=fine`) proved otherwise:
+     full SPDP participant discovery (`entity_name="/px4_micro_xrce_dds"`)
+     *and* full SEDP endpoint discovery (245 matching entries, one per
+     `rt/fmu/...` topic, correct types) both completed within about a
+     second. A direct `rclpy` subscription confirmed real data flow:
+     ~100 Hz on `/fmu/out/sensor_combined`, and the full stack
+     (`mission_node`, `planner_node`) hit a solid 50 Hz on `/opx/odom`.
+     **The introspection CLI (`ros2 topic list`/`echo`/`hz`) specifically
+     fails to enumerate the agent's topics under Cyclone DDS** — it
+     appears to depend on ROS graph metadata (`ros_discovery_info`) that
+     `MicroXRCEAgent`, a raw DDS participant rather than an
+     `rclcpp`/`rmw`-based node, never publishes; Fast-DDS's rmw layer
+     apparently has a fallback that papers over this, Cyclone's doesn't.
+     Practical upshot: Cyclone DDS is safe to use for real nodes/data:
+     only the CLI introspection tools misreport the agent's own topics by
+     name — cosmetic, not a functional limitation.
+  3. `CYCLONEDDS_URI=file:~/.ros/cyclonedds.xml` (single slash after the
+     scheme, tilde-expanded by bash) intermittently failed with
+     `can't open configuration file` / `rmw_create_node: failed to create
+     domain`, while the RFC 8089-correct triple-slash form
+     (`file://$HOME/.ros/cyclonedds.xml`, expands to
+     `file:///home/...`) worked reliably. Use the triple-slash form.
+  4. Current state (as of this entry): reverted to the proven baseline —
+     default RMW (Fast-DDS), `ROS_DOMAIN_ID` unset (0) — then Cyclone DDS
+     was re-enabled on top of that same domain 0 (`RMW_IMPLEMENTATION=
+     rmw_cyclonedds_cpp`, `CYCLONEDDS_URI=file://$HOME/.ros/cyclonedds.xml`
+     in `.bashrc`, config at `~/.ros/cyclonedds.xml`: `NetworkInterface
+     name="wlP1p1s0" multicast="true"`, `AllowMulticast=true`, a
+     `Peers/Peer Address="localhost"` for reliable same-host discovery).
+     `ROS_DOMAIN_ID=30` is NOT set — that still needs `UXRCE_DDS_DOM_ID=30`
+     on the FMU first, deferred until ready to do both sides together.
 
 ## 8. Dynamic obstacle avoidance
 
