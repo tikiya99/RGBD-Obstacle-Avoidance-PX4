@@ -118,12 +118,71 @@ private:
       RCLCPP_ERROR(get_logger(), "no mission_file parameter set!");
       return;
     }
+    // A QGroundControl .plan is JSON, and JSON is a subset of YAML, so the same
+    // yaml-cpp loader parses both. Dispatch on extension.
+    const bool is_plan = mission_file_.size() > 5 &&
+        mission_file_.compare(mission_file_.size() - 5, 5, ".plan") == 0;
+    if (is_plan) loadQgcPlan();
+    else         loadYaml();
+  }
+
+  void loadYaml()
+  {
     const YAML::Node y = YAML::LoadFile(mission_file_);
     if (y["takeoff_altitude"]) takeoff_alt_  = y["takeoff_altitude"].as<double>();
     if (y["acceptance_radius"]) accept_radius_ = y["acceptance_radius"].as<double>();
     if (y["land_at_end"]) land_at_end_ = y["land_at_end"].as<bool>();
     for (const auto& w : y["waypoints"])
       gps_wps_.push_back({w["lat"].as<double>(), w["lon"].as<double>(), w["alt"].as<double>()});
+  }
+
+  // Parse a QGroundControl .plan. We honour the mission-item commands we can
+  // fly in OFFBOARD: TAKEOFF(22) sets takeoff altitude, WAYPOINT(16) becomes a
+  // GPS goal, LAND(21) becomes the final goal (flown at cruise alt) plus a
+  // land-at-end. params[4]=lat, params[5]=lon, params[6]=alt (frame 3 =
+  // MAV_FRAME_GLOBAL_RELATIVE_ALT, so alt is relative to home — matches us).
+  void loadQgcPlan()
+  {
+    const YAML::Node root = YAML::LoadFile(mission_file_);
+    const YAML::Node mission = root["mission"];
+    if (!mission || !mission["items"]) {
+      RCLCPP_ERROR(get_logger(), "'%s' is not a QGC plan (no mission.items)",
+                   mission_file_.c_str());
+      return;
+    }
+    if (mission["plannedHomePosition"]) {
+      const auto h = mission["plannedHomePosition"];
+      RCLCPP_INFO(get_logger(), "plan home: %.7f, %.7f (world origin must match)",
+                  h[0].as<double>(), h[1].as<double>());
+    }
+
+    land_at_end_ = false;
+    double cruise_alt = takeoff_alt_;
+    for (const auto& item : mission["items"]) {
+      if (!item["command"] || !item["params"]) continue;
+      const int cmd = item["command"].as<int>();
+      const auto p = item["params"];
+      auto num = [&](int i) { return p[i] && !p[i].IsNull() ? p[i].as<double>() : 0.0; };
+      const double lat = num(4), lon = num(5), alt = num(6);
+
+      switch (cmd) {
+        case 22:  // NAV_TAKEOFF — sets climb altitude; drone lifts off in place
+          if (alt > 0.1) { takeoff_alt_ = alt; cruise_alt = alt; }
+          break;
+        case 16:  // NAV_WAYPOINT
+          cruise_alt = alt > 0.1 ? alt : cruise_alt;
+          gps_wps_.push_back({lat, lon, cruise_alt});
+          break;
+        case 21:  // NAV_LAND — fly to the spot at cruise alt, then land there
+          gps_wps_.push_back({lat, lon, cruise_alt});
+          land_at_end_ = true;
+          break;
+        default:
+          RCLCPP_WARN(get_logger(), "plan item cmd %d not supported in offboard, skipping", cmd);
+      }
+    }
+    RCLCPP_INFO(get_logger(), "loaded QGC plan: %zu goal(s), takeoff %.1f m, land_at_end=%d",
+                gps_wps_.size(), takeoff_alt_, (int)land_at_end_);
   }
 
   // Equirectangular GPS -> local ENU around the PX4 local-position reference.

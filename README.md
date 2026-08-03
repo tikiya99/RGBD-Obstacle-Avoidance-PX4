@@ -13,11 +13,24 @@ SITL first, real hardware second.
 Quick start (SITL):
 
 ```bash
-./scripts/run_sitl.sh                # or: ./scripts/run_sitl.sh opx_dense
+./scripts/run_sitl.sh                # or: opx_dense / opx_gps
 ros2 launch opx_bringup sitl.launch.py rviz:=false \
     mission:=$PWD/missions/sitl_test.yaml
 ./scripts/rviz.sh
 ```
+
+GPS mission from a QGroundControl `.plan` (author on QGC's map, fly in sim):
+
+```bash
+./scripts/run_sitl.sh opx_gps
+python3 scripts/set_sitl_params.py   # once: EKF height ref -> GPS, then restart SITL
+ros2 launch opx_bringup sitl.launch.py rviz:=false \
+    mission:=$PWD/missions/sitl_gps.plan
+```
+
+`mission_node` reads `.plan` files directly. The sim world's GPS origin must
+match the plan's home — see WALKTHROUGH §"GPS mission from a QGroundControl
+`.plan`".
 
 Architecture inspired by [CERLAB-UAV-Autonomy](https://github.com/Zhefan-Xu/CERLAB-UAV-Autonomy)
 and [NavRL](https://github.com/Zhefan-Xu/NavRL), rebuilt natively for
