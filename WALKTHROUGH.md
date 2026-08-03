@@ -135,6 +135,36 @@ ros2 launch opx_bringup sitl.launch.py rviz:=false \
     mission:=$HOME/Applications/OAK_Obstacle_PX/missions/sitl_dense.yaml   # terminal 2
 ```
 
+### GPS mission from a QGroundControl `.plan`
+
+The controller reads QGC `.plan` files directly (`mission_node` detects the
+`.plan` extension and parses the JSON — TAKEOFF(22)/WAYPOINT(16)/LAND(21) items,
+`params[4,5,6]` = lat/lon/alt, frame 3 = relative altitude). Workflow:
+
+1. **Author the mission on a real map** in QGroundControl
+   (`~/Downloads/QGroundControl.AppImage`): place takeoff, waypoints, land.
+2. Save the `.plan` into `missions/` (the sample `missions/sitl_gps.plan` is a
+   real one over Colombo: home 6.929431, 79.861859 → land 18 m SW).
+3. **The Gazebo world's GPS origin must match the plan's home** — that is what
+   makes the GPS→local conversion land the obstacles where the drone flies.
+   `opx_gps.sdf` sets `spherical_coordinates` to the sample plan's home and
+   places a 5-obstacle slalom + gate on the takeoff→land leg. For a *different*
+   plan, copy `opx_gps.sdf`, edit `latitude_deg`/`longitude_deg` to the new
+   home, and reposition obstacles (helper math in the progress-log entry below).
+
+```bash
+./scripts/run_sitl.sh opx_gps                      # terminal 1
+python3 scripts/set_sitl_params.py                 # once: EKF height ref -> GPS
+# (restart terminal-1 SITL after the very first param set)
+ros2 launch opx_bringup sitl.launch.py rviz:=false \
+    mission:=$HOME/Applications/OAK_Obstacle_PX/missions/sitl_gps.plan   # terminal 2
+./scripts/rviz.sh                                  # terminal 3 (optional)
+```
+
+To watch on QGC's map while it flies: launch `QGroundControl.AppImage` — it
+auto-connects to SITL on UDP 14550 and shows the live GPS position + the loaded
+plan. (QGC is a *viewer/planner* here; the offboard stack does the flying.)
+
 `sitl.launch.py` starts: MicroXRCEAgent (UDP :8888) → `/clock` + RGB-image
 bridges → `gz_cloud_source` (native gz-transport depth cloud, FLU frame) →
 static TFs → `opx_planner` → `opx_control` → RViz (`rviz:=false` to disable).
@@ -291,6 +321,21 @@ ros2 launch opx_bringup hardware.launch.py mission:=missions/field_test.yaml
   landed at home. Min clearances: pillar_1 1.13 m, wall 0.84 m, pillar_2 1.59 m,
   pillar_3 4.66 m, building 1.15 m, pillar_4 1.08 m. Verified against
   `vehicle_local_position_groundtruth` in the ulog.
+- **2026-07-31 — GPS mission from QGroundControl.** The stack was always
+  GPS-based internally (waypoints are lat/lon → EKF-referenced local ENU), but
+  waypoints were hand-authored. Now `mission_node` reads QGC `.plan` files
+  directly (JSON parsed via yaml-cpp, since JSON ⊂ YAML), so you plan on QGC's
+  map and feed the file. New `opx_gps` world sets its GPS origin to the sample
+  plan's home (Colombo, 6.929431/79.861859) and places a 5-obstacle slalom+gate
+  on the 18 m takeoff→land leg. Obstacle placement math: convert the plan's
+  land lat/lon to ENU with the same equirectangular formula the controller uses
+  (`north=(lat-home_lat)·deg2rad·R`, `east=(lon-home_lon)·deg2rad·R·cos(home_lat)`),
+  then drop obstacles at fractions `t` along the unit vector with lateral perp
+  offsets. **Verified**: flew the leg, cleared all obstacles (min 0.75 m),
+  landed 0.75 m from the plan's exact land coordinate (6.9293292 vs planned
+  6.9293225), no failsafes. Key gotcha: the **world's `spherical_coordinates`
+  must equal the plan's home** or the local obstacles and the GPS waypoints
+  won't line up.
 - **2026-07-23 — performance pass + dense world.** Sim was far below real time
   and RViz showed no pointcloud. Fixes:
   1. **Rendering was the bottleneck**: stock OakD-Lite model renders RGB at
